@@ -599,16 +599,23 @@ This calculator works in reverse by starting with affordability (your budget) in
   </label>
   <select id="state"></select>
 </div>      
-      <div>
-        <label class="label-with-tooltip">
-          Enter: City (optional)
-          <span class="tooltip-icon">ⓘ
-            <span class="tooltip-text">
-              Optional city lookup uses OpenCage to identify the county. Your city and state are sent to OpenCage for this lookup. You may skip this step and select your county manually.
-            </span>
-          </span>
-        <input id="cityInput" placeholder="Enter city">
-      </div>
+<style>
+.label-with-tooltip {
+  display: block;
+}
+</style>
+
+<div>
+  <label class="label-with-tooltip">
+    Enter: City (optional)
+    <span class="tooltip-icon">ⓘ
+      <span class="tooltip-text">
+        Optional city lookup uses OpenCage to identify the county. Your city and state are sent to OpenCage for this lookup. You may skip this step and select your county manually.
+      </span>
+    </span>
+  </label>
+  <input id="cityInput" placeholder="Enter city">
+</div>
       <div>
         </label>
           Select: County
