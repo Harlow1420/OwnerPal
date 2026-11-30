@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V79.1 ©2026
+<title>Home Price Estimator V79.2 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -600,10 +600,14 @@ This calculator works in reverse by starting with affordability (your budget) in
   <select id="state"></select>
 </div>      
       <div>
-        <label>Enter: City (optional)</label>
+        <label class="label-with-tooltip">Enter: City (optional)
+          <span class="tooltip-icon">ⓘ
+            <span class="tooltip-text">
+              Optional city lookup uses OpenCage to identify the county. Your city and state are sent to OpenCage for this lookup. You may skip this step and select your county manually.
+            </span>
+          </span>
         <input id="cityInput" placeholder="Enter city">
-      </div>
-      <div>
+      </div>      <div>
         <label>
           Select: County
           <span id="countyRequired" style="color:#c92c2c;">
