@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V79.2 ©2026
+<title>Home Price Estimator V80 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -1202,30 +1202,44 @@ function updateCountyRequired(){
 }
 
 async function getCountyFromCity(city, state) {
-    const apiKey = "8adbac99bb8c428fbc8b2621fccf00f5";
- 
-    const url = `https://api.opencagedata.com/geocode/v1/json?q=${encodeURIComponent(city + ", " + state)}&key=${apiKey}&no_record=1`;
- 
+
+    const url = "https://estimator-geocode.harlowkurt.workers.dev";
+
     try {
-        const res = await fetch(url);
+        const res = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                city: city,
+                state: state
+            })
+        });
+
+        if (!res.ok) {
+            console.warn("Cloudflare geocoding request failed:", res.status);
+            return null;
+        }
+
         const data = await res.json();
- 
+
         if (!data.results || !data.results.length) return null;
- 
+
         let county = data.results[0].components.county || "";
- 
+
         if (county && !county.toLowerCase().includes("county")) {
             county += " County";
         }
- 
+
         return county;
- 
+
     } catch (err) {
         console.warn("City → County lookup failed:", err);
         return null;
     }
 }
- 
+
 updateCountyRequired();
 
 async function applyCityInput() {
@@ -1238,15 +1252,15 @@ async function applyCityInput() {
     if (!city || !state) return;
 
     const county = await getCountyFromCity(city, state);
- 
+
     if (!county) {
         console.warn("City lookup failed, leaving manual selection.");
         return;
     }
- 
+
     const countyEl = document.getElementById("county");
     let matched = false;
- 
+
     for (let opt of countyEl.options) {
         if (opt.value.toLowerCase() === county.toLowerCase()) {
             countyEl.value = opt.value;
@@ -1254,17 +1268,17 @@ async function applyCityInput() {
             break;
         }
     }
- 
+
     if (matched) {
         countyEl.dispatchEvent(new Event("change"));
         console.log(`Mapped: ${city} → ${county}`);
     } else {
- 
+
         console.warn("County not found:", county);
- 
+
         const countyEl = document.getElementById("county");
         countyEl.style.border = "1px solid #c92c2c";
- 
+
         setTimeout(() => {
             countyEl.style.border = "";
         }, 2000);
