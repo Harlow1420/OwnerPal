@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>OwnerPal - FRED Mortgage Rate Monitor</title>
+
+<style>
+
+body {
+  font-family: Arial, sans-serif;
+  background: #f4f7fa;
+  margin: 0;
+  padding: 20px;
+  color: #263746;
+}
+
+.container {
+  max-width: 650px;
+  margin: 30px auto;
+  background: white;
+  padding: 25px;
+  border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(0,0,0,.10);
+}
+
+h1 {
+  text-align: center;
+  color: #244765;
+  font-size: 26px;
+  margin-bottom: 5px;
+}
+
+.subtitle {
+  text-align: center;
+  color: #647586;
+  margin-bottom: 28px;
+  font-size: 15px;
+}
+
+.rate-card {
+  border: 1px solid #d8e2eb;
+  border-radius: 9px;
+  padding: 20px;
+  margin-bottom: 16px;
+}
+
+.rate-title {
+  font-weight: bold;
+  color: #385b78;
+  font-size: 16px;
+}
+
+.rate {
+  font-size: 38px;
+  font-weight: bold;
+  color: #2d92b3;
+  margin: 12px 0;
+}
+
+.date {
+  font-size: 14px;
+  color: #657786;
+  margin-top: 5px;
+}
+
+.status {
+  text-align: center;
+  padding: 15px;
+  margin: 20px 0;
+  border-radius: 7px;
+  background: #edf1f5;
+  font-weight: bold;
+}
+
+.success {
+  color: #187a43;
+  background: #e8f6ed;
+}
+
+.error {
+  color: #a12626;
+  background: #fceaea;
+}
+
+button {
+  display: block;
+  width: 100%;
+  padding: 15px;
+  border: none;
+  border-radius: 7px;
+  background: #2d92b3;
+  color: white;
+  font-size: 17px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.details {
+  margin-top: 22px;
+  font-size: 13px;
+  line-height: 1.9;
+  color: #687987;
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  text-align: center;
+  font-size: 12px;
+  margin-top: 28px;
+  color: #82909b;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>OwnerPal</h1>
+
+<div class="subtitle">
+FRED Mortgage Rate Fetch Monitor
+</div>
+
+<div id="status" class="status">
+Waiting for first fetch...
+</div>
+
+<div class="rate-card">
+
+  <div class="rate-title">
+    30-Year Fixed Mortgage Rate
+  </div>
+
+  <div id="rate30" class="rate">--</div>
+
+  <div class="date">
+    Observation Date: <span id="date30">--</span>
+  </div>
+
+  <div class="date">
+    FRED Series: MORTGAGE30US
+  </div>
+
+</div>
+
+<div class="rate-card">
+
+  <div class="rate-title">
+    15-Year Fixed Mortgage Rate
+  </div>
+
+  <div id="rate15" class="rate">--</div>
+
+  <div class="date">
+    Observation Date: <span id="date15">--</span>
+  </div>
+
+  <div class="date">
+    FRED Series: MORTGAGE15US
+  </div>
+
+</div>
+
+<button id="refreshButton" onclick="fetchRates()">
+  Refresh / Fetch Latest Rates
+</button>
+
+<div class="details">
+
+  <div>
+    <b>Last Fetch Attempt:</b>
+    <span id="attempt">Not yet attempted</span>
+  </div>
+
+  <div>
+    <b>Last Successful Fetch:</b>
+    <span id="successTime">None</span>
+  </div>
+
+  <div>
+    <b>Cloudflare Worker:</b>
+    <span id="workerStatus">Not tested</span>
+  </div>
+
+  <div>
+    <b>Data Source:</b>
+    Federal Reserve Bank of St. Louis (FRED)
+  </div>
+
+  <div>
+    <b>Error Details:</b>
+    <span id="errorDetails">None</span>
+  </div>
+
+</div>
+
+<div class="footer">
+OwnerPal - Independent FRED Automation Test
+</div>
+
+</div>
+
+<script>
+
+// CLOUDFLARE WORKER ADDRESS
+
+const WORKER_URL =
+"https://fred-rate.harlowkurt.workers.dev";
+
+
+// FETCH MORTGAGE RATES
+
+async function fetchRates() {
+
+  const button =
+    document.getElementById("refreshButton");
+
+  const status =
+    document.getElementById("status");
+
+  button.disabled = true;
+
+  button.textContent = "Fetching Rates...";
+
+  status.className = "status";
+
+  status.textContent =
+    "Contacting Cloudflare and FRED...";
+
+  document.getElementById("attempt").textContent =
+    new Date().toLocaleString();
+
+  document.getElementById("errorDetails").textContent =
+    "None";
+
+  try {
+
+    const response = await fetch(
+      WORKER_URL + "?t=" + Date.now(),
+      { cache: "no-store" }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+
+      throw new Error(
+        data.error || "Unable to retrieve FRED rates."
+      );
+
+    }
+
+    const rate30 = data.rates.mortgage30;
+
+    const rate15 = data.rates.mortgage15;
+
+
+    // DISPLAY 30-YEAR RATE
+
+    document.getElementById("rate30").textContent =
+      rate30.value.toFixed(2) + "%";
+
+    document.getElementById("date30").textContent =
+      rate30.date;
+
+
+    // DISPLAY 15-YEAR RATE
+
+    document.getElementById("rate15").textContent =
+      rate15.value.toFixed(2) + "%";
+
+    document.getElementById("date15").textContent =
+      rate15.date;
+
+
+    // DISPLAY SUCCESSFUL FETCH TIME
+
+    document.getElementById("successTime").textContent =
+      new Date(data.fetchedAt).toLocaleString();
+
+    document.getElementById("workerStatus").textContent =
+      "SUCCESS";
+
+
+    status.className = "status success";
+
+    status.textContent =
+      "SUCCESS - Both mortgage rates retrieved from FRED.";
+
+
+  } catch (error) {
+
+    document.getElementById("workerStatus").textContent =
+      "FAILED";
+
+    document.getElementById("errorDetails").textContent =
+      error.message;
+
+    status.className = "status error";
+
+    status.textContent =
+      "FETCH FAILED - See error details below.";
+
+
+  } finally {
+
+    button.disabled = false;
+
+    button.textContent =
+      "Refresh / Fetch Latest Rates";
+
+  }
+
+}
+
+
+// AUTOMATIC FETCH WHEN PAGE OPENS
+
+window.addEventListener("load", fetchRates);
+
+</script>
+
+</body>
+</html>
