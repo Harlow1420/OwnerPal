@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V80.1 ©2026
+<title>Home Price Estimator V80.2 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -663,8 +663,20 @@ let PMI15_HB = null;
  
 // Fallback BASE_RATE
 let BASE_RATE = 0.0609;
+
 let FR30_DEBUG = null;
 let FR15_DEBUG = null;
+
+// Final rates used by the Estimator
+let FinalRate30 = null;
+let FinalRate15 = null;
+let FinalRateUsed = BASE_RATE;
+
+// Track whether each final rate came from FRED
+let FRED30_USED = false;
+let FRED15_USED = false;
+
+// Rate slider range
 let RSL = 0;
  
 // ======================================
@@ -835,9 +847,161 @@ console.log("PMI Loaded:", {
         PMI30_LB = 0.0034;
         PMI30_HB = 0.0115;
         PMI15_LB = 0.0025;
-        PMI15_HB = 0.0080;    }
+        PMI15_HB = 0.0080;
+    }
+
+    // Establish CSV rates as the initial fallback rates
+    FinalRate30 = FR30_DEBUG ?? BASE_RATE;
+    FinalRate15 = FR15_DEBUG ?? BASE_RATE;
+
 }
- 
+
+// ======================================
+// SECTION: FRED MORTGAGE RATE FETCH
+// ======================================
+
+async function loadFredRates() {
+
+    const FRED_URL =
+        "https://fred-rate.harlowkurt.workers.dev";
+
+    const FOURTEEN_DAYS =
+        14 * 24 * 60 * 60 * 1000;
+
+    // Check individual FRED observation freshness
+    function getFreshRate(rateData, label) {
+
+        if (!rateData) return null;
+
+        const value = Number(rateData.value);
+        const observationDate = rateData.date;
+
+        if (
+            !Number.isFinite(value) ||
+            value <= 0 ||
+            !observationDate
+        ) {
+            return null;
+        }
+
+        const observationTime =
+            Date.parse(observationDate);
+
+        if (!Number.isFinite(observationTime)) {
+            return null;
+        }
+
+        const age =
+            Date.now() - observationTime;
+
+        // Must be less than 14 days old
+        if (age < 0 || age >= FOURTEEN_DAYS) {
+
+            console.warn(
+                label + " FRED observation is stale:",
+                observationDate
+            );
+
+            return null;
+        }
+
+        // Worker returns percentage.
+        // Convert percentage to decimal fraction.
+        const decimalRate = value / 100;
+
+        console.log(label + " FRED rate accepted:", {
+            percentage: value,
+            decimalRate: decimalRate,
+            observationDate: observationDate
+        });
+
+        return decimalRate;
+    }
+
+    try {
+
+        const responseText =
+            await fetchTextWithRetry(FRED_URL, 2);
+
+        const data =
+            JSON.parse(responseText);
+
+        if (
+            data.success !== true ||
+            !data.rates
+        ) {
+            throw new Error(
+                "Invalid FRED response."
+            );
+        }
+
+        // Check 30-Year observation
+        const fred30 =
+            getFreshRate(
+                data.rates.mortgage30,
+                "30-Year"
+            );
+
+        // Check 15-Year observation
+        const fred15 =
+            getFreshRate(
+                data.rates.mortgage15,
+                "15-Year"
+            );
+
+        // Replace CSV fallback only when FRED is fresh
+        if (fred30 !== null) {
+
+            FinalRate30 = fred30;
+
+        }
+
+        if (fred15 !== null) {
+
+            FinalRate15 = fred15;
+
+        }
+
+    } catch (err) {
+
+        console.warn(
+            "FRED rate fetch failed. Using CSV rates:",
+            err
+        );
+
+        // Existing CSV fallback rates remain unchanged.
+
+    }
+
+    // Recalculate slider range using final 15-Year rate
+    RSL = FinalRate15 !== null
+        ? Math.max(
+            0,
+            Math.trunc(
+                (FinalRate15 - 0.01) / 0.00125
+            )
+          )
+        : 0;
+
+    console.log("FINAL RATE SELECTION:", {
+
+        FinalRate30,
+        FinalRate15,
+
+        Rate30Source:
+            FRED30_USED
+                ? "FRED / Cloudflare"
+                : "BaseRateAll.csv",
+
+        Rate15Source:
+            FRED15_USED
+                ? "FRED / Cloudflare"
+                : "BaseRateAll.csv"
+
+    });
+
+}
+
 // ----- SUBSECTION: LOAD CSV -----
 const CSV_URL = "https://raw.githubusercontent.com/Harlow1420/MHP-Estimator/main/EPTRBC.csv";
  
@@ -1528,12 +1692,22 @@ function runCalculator(){
         return;
     }
 
-    const term =parseInt(document.getElementById("term").value);
-const termLabel = `${term/12}-Year Fixed Rate`;
-let rateUsed = BASE_RATE;
-if(term===360 && FR30_DEBUG!==null) rateUsed = FR30_DEBUG;
-else if(term===180 && FR15_DEBUG!==null) rateUsed = FR15_DEBUG;
-console.log("Using rate:", rateUsed);
+    const term =
+        parseInt(document.getElementById("term").value);
+
+    const termLabel =
+        `${term/12}-Year Fixed Rate`;
+
+    // Select the final rate for the chosen loan term
+    FinalRateUsed = term === 360
+        ? (FinalRate30 ?? BASE_RATE)
+        : (FinalRate15 ?? BASE_RATE);
+
+    console.log("FINAL RATE USED:", {
+        term: termLabel,
+        FinalRateUsed: FinalRateUsed,
+        percentage: (FinalRateUsed * 100).toFixed(4)
+    });
 
 if(!newEstimation){
     readSimulatorValues();
@@ -1546,7 +1720,7 @@ const currentSimulation = {
 };
 
 const base = calc(
-    rateUsed,
+    FinalRateUsed,
     num("maxPayment"),
     num("maxCash"),
     term,
@@ -1560,7 +1734,7 @@ if(!base){
     console.log({
         ACTIVE_FACTORS,
         simulator,
-        rateUsed,
+        FinalRateUsed,
         term
     });
 
@@ -1640,10 +1814,10 @@ const miDrop =
         ? term -
           (
             Math.log(
-                1 - ((original.hp * 0.8) * ((rateUsed/12)/original.pi))
+                1 - ((original.hp * 0.8) * ((FinalRateUsed /12)/original.pi))
             ) * -1
           ) /
-          Math.log(1 + rateUsed/12)
+          Math.log(1 + FinalRateUsed /12)
         : 0;
 
 const note1 = original.pmi > 0
@@ -1680,11 +1854,11 @@ const note4 =
   : "";
 
 const truncatedRate =
-Math.trunc(rateUsed / 0.00125) * 0.00125;
+Math.trunc(FinalRateUsed / 0.00125) * 0.00125;
 
 const adjustedRate =
 (simulator.rate === 0)
-    ? rateUsed
+    ? FinalRateUsed
     : truncatedRate + (simulator.rate * 0.00125);
 
 const adjustedEstimate =
@@ -1732,7 +1906,7 @@ adjustedMiDrop === null
       ${note3 ? `<div class="neg">${note3}</div>` : ""}
   ` : `
       <div>
-Based on what you’ve shared, and using a few conservative assumptions along with an example interest rate of <b>${(rateUsed*100).toFixed(2)}%</b>* on a <b>${termLabel}</b> Mortgage, a reasonable estimate is:
+Based on what you’ve shared, and using a few conservative assumptions along with an example interest rate of <b>${( FinalRateUsed *100).toFixed(2)}%</b>* on a <b>${termLabel}</b> Mortgage, a reasonable estimate is:
 </div>
 
 <div class="result-banner">
@@ -1767,7 +1941,7 @@ with a Loan Amount of <b>$${original.la.toLocaleString('en-US', {
       Principal &amp; Interest (P&amp;I)
       <span class="tooltip-icon">ⓘ
         <span class="tooltip-text">
-          In this example, with the 1st payment, the loan balance would decrease by $${fmt(original.pi-( original.la*rateUsed/12))} from the principal portion of the payment which effectively increases the equity position in the home. And with every scheduled payment thereafter, the principal portion of the payment increases, building even more potential equity.
+          In this example, with the 1st payment, the loan balance would decrease by $${fmt(original.pi-( original.la* FinalRateUsed /12))} from the principal portion of the payment which effectively increases the equity position in the home. And with every scheduled payment thereafter, the principal portion of the payment increases, building even more potential equity.
         </span>
       </span>
     </span></td><td class="right">$${fmt(original.pi)}</td><td class="right">${ original.la > 0 ? `($${fmt(piFactor,3)} per $1,000<br>of loan amount)` : ""}
@@ -1831,7 +2005,7 @@ ${Number(propertyType) === 1
 ${(() => {
 
   const P =  original.la;
-  const r = rateUsed / 12;
+  const r = FinalRateUsed / 12;
 
   function bal(n){
     if(P <= 0) return 0;
@@ -1950,11 +2124,11 @@ Use the sliders below to see how changing one or more assumptions affects the es
 (() => {
 
     const truncatedRate =
-        Math.trunc(rateUsed / 0.00125) * 0.00125;
+        Math.trunc(FinalRateUsed / 0.00125) * 0.00125;
 
     return (
         simulator.rate === 0
-            ? rateUsed
+            ? FinalRateUsed
             : truncatedRate + (simulator.rate * 0.00125)
     );
 
@@ -2107,11 +2281,11 @@ ${
 (() => {
 
    const truncatedRate =
-       Math.trunc(rateUsed / 0.00125) * 0.00125;
+       Math.trunc(FinalRateUsed / 0.00125) * 0.00125;
 
    const displayRate =
        simulator.rate === 0
-           ? rateUsed
+           ? FinalRateUsed
            : truncatedRate + (simulator.rate * 0.00125);
 
    return (displayRate * 100).toFixed(3);
@@ -2435,8 +2609,13 @@ setTimeout(handleInlineRotateNotice,100);
 // ----- SUBSECTION: INIT FLOW -----
 async function init() {
 
+    // 1. Load CSV fallback rates
     await loadBaseRateAll();
 
+    // 2. Attempt to replace with current FRED rates
+    await loadFredRates();
+
+    // 3. Load county and property data
     await loadCSV();
 
 }
