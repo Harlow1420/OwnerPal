@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V80.3 ©2026
+<title>Home Price Estimator V80.4 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -2611,14 +2611,14 @@ setTimeout(handleInlineRotateNotice,100);
 // ----- SUBSECTION: INIT FLOW -----
 async function init() {
 
-    // 1. Load CSV fallback rates
+    // 1. Load county and property data FIRST
+    await loadCSV();
+
+    // 2. Load CSV fallback mortgage rates
     await loadBaseRateAll();
 
-    // 2. Attempt to replace with current FRED rates
+    // 3. Attempt to replace with current FRED rates
     await loadFredRates();
-
-    // 3. Load county and property data
-    await loadCSV();
 
 }
  
