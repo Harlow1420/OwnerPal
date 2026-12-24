@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V80.2 ©2026
+<title>Home Price Estimator V80.3 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -950,17 +950,19 @@ async function loadFredRates() {
             );
 
         // Replace CSV fallback only when FRED is fresh
-        if (fred30 !== null) {
+if (fred30 !== null) {
 
-            FinalRate30 = fred30;
+    FinalRate30 = fred30;
+    FRED30_USED = true;
 
-        }
+}
 
-        if (fred15 !== null) {
+if (fred15 !== null) {
 
-            FinalRate15 = fred15;
+    FinalRate15 = fred15;
+    FRED15_USED = true;
 
-        }
+}
 
     } catch (err) {
 
@@ -2677,10 +2679,10 @@ if(name==="rate"){
             const term =
                 parseInt(document.getElementById("term").value);
 
-            const fetchedRate =
-                term===180
-                    ? (FR15_DEBUG ?? BASE_RATE)
-                    : (FR30_DEBUG ?? BASE_RATE);
+const fetchedRate =
+    term===180
+        ? (FinalRate15 ?? FR15_DEBUG ?? BASE_RATE)
+        : (FinalRate30 ?? FR30_DEBUG ?? BASE_RATE);
 
             const truncatedRate =
                 Math.trunc(fetchedRate / 0.00125) * 0.00125;
