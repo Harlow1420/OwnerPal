@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V80.4 ©2026
+<title>Home Price Estimator V80.7 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -591,13 +591,10 @@ This calculator works in reverse by starting with affordability (your budget) in
  
     <div class="subgrid">
       <div>
-  <label>
-    Select: State
-    <span id="stateRequired" style="color:#c92c2c;">
-      (required)
-    </span>
-  </label>
-  <select id="state"></select>
+  <label>Select: State <span id="stateRequired">(required)</span></label>
+<select id="state">
+    <option value="" selected disabled>Loading data, please wait …</option>
+</select>
 </div>      
 <style>
 .label-with-tooltip {
@@ -811,46 +808,67 @@ async function fetchTextWithRetry(url, retries = 2, delay = 500) {
 }
  
 async function loadBaseRateAll() {
-    const URL = "https://raw.githubusercontent.com/Harlow1420/MHP-Estimator/main/BaseRateAll.csv?v=" + Date.now();
- 
-    try {
-        const text = await fetchTextWithRetry(URL, 2);
- 
-        const lines = text.trim().split("\n");
-        if (lines.length >= 2) {
- 
-            const rateLine = lines[1].split(",").map(x => parseFloat(x));
- 
-            FR30_DEBUG = isNaN(rateLine[0]) ? null : rateLine[0];
-            FR15_DEBUG = isNaN(rateLine[1]) ? null : rateLine[1];
 
-            RSL = FR15_DEBUG !== null
-            ? Math.max(0, Math.trunc((FR15_DEBUG - 0.01) / 0.00125))
-           : 0;
- 
-            PMI30_LB = isNaN(rateLine[2]) ? null : rateLine[2];
-            PMI30_HB = isNaN(rateLine[3]) ? null : rateLine[3];
-            PMI15_LB = isNaN(rateLine[4]) ? null : rateLine[4];
-            PMI15_HB = isNaN(rateLine[5]) ? null : rateLine[5];
- 
-console.log("PMI Loaded:", {
-              PMI30_LB, PMI30_HB, PMI15_LB, PMI15_HB
-            });
- 
+    const URL =
+        "https://raw.githubusercontent.com/Harlow1420/OwnerPal/main/Factors.csv?v=" + Date.now();
+
+    try {
+
+        const text = await fetchTextWithRetry(URL, 2);
+
+        const lines = text.trim().split(/\r?\n/);
+
+        if (lines.length < 2) {
+            throw new Error("Factors.csv contains insufficient data.");
         }
- 
-    } catch (err) {        console.warn("BaseRateAll fetch failed:", err);
+
+        const rateLine = lines[1].split(",").map(x => parseFloat(x));
+
+        if (
+            rateLine.length < 6 ||
+            !Number.isFinite(rateLine[0]) ||
+            !Number.isFinite(rateLine[1])
+        ) {
+            throw new Error("Invalid Factors.csv data.");
+        }
+
+        FR30_DEBUG = rateLine[0];
+        FR15_DEBUG = rateLine[1];
+
+        RSL = FR15_DEBUG !== null
+            ? Math.max(0, Math.trunc((FR15_DEBUG - 0.01) / 0.00125))
+            : 0;
+
+        PMI30_LB = Number.isFinite(rateLine[2]) ? rateLine[2] : null;
+        PMI30_HB = Number.isFinite(rateLine[3]) ? rateLine[3] : null;
+        PMI15_LB = Number.isFinite(rateLine[4]) ? rateLine[4] : null;
+        PMI15_HB = Number.isFinite(rateLine[5]) ? rateLine[5] : null;
+
+        console.log("OwnerPal Factors.csv Loaded:", {
+            FR30_DEBUG,
+            FR15_DEBUG,
+            PMI30_LB,
+            PMI30_HB,
+            PMI15_LB,
+            PMI15_HB
+        });
+
+    } catch (err) {
+
+        console.warn("Factors.csv fetch failed:", err);
+
         FR30_DEBUG = null;
         FR15_DEBUG = null;
- 
-        // Fallback PMI values (safety net)
+
+        // Fallback PMI values
         PMI30_LB = 0.0034;
         PMI30_HB = 0.0115;
         PMI15_LB = 0.0025;
         PMI15_HB = 0.0080;
+
     }
 
-    // Establish CSV rates as the initial fallback rates
+    // Establish CSV rates as initial fallback rates
     FinalRate30 = FR30_DEBUG ?? BASE_RATE;
     FinalRate15 = FR15_DEBUG ?? BASE_RATE;
 
@@ -991,21 +1009,22 @@ if (fred15 !== null) {
         FinalRate15,
 
         Rate30Source:
-            FRED30_USED
-                ? "FRED / Cloudflare"
-                : "BaseRateAll.csv",
+    FRED30_USED
+        ? "FRED / Cloudflare"
+        : "OwnerPal Factors.csv",
 
-        Rate15Source:
-            FRED15_USED
-                ? "FRED / Cloudflare"
-                : "BaseRateAll.csv"
+Rate15Source:
+    FRED15_USED
+        ? "FRED / Cloudflare"
+        : "OwnerPal Factors.csv"
 
     });
 
 }
 
 // ----- SUBSECTION: LOAD CSV -----
-const CSV_URL = "https://raw.githubusercontent.com/Harlow1420/MHP-Estimator/main/EPTRBC.csv";
+const CSV_URL =
+    "https://raw.githubusercontent.com/Harlow1420/OwnerPal/main/Data.csv?v=" + Date.now();
  
 let COUNTY_DATA = {};
 let ACTIVE_FACTORS = null;
