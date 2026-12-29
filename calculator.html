@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V80.7 ©2026
+<title>Home Price Estimator V81 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -1141,9 +1141,12 @@ async function loadCSV() {
                 </div>
             `;
         }
+
+        // >>> REPORT FAILURE TO INIT
+        throw err;
+
     }
 }
-
  
 function populateStates(){
     const stateEl = document.getElementById("state");
@@ -2630,14 +2633,32 @@ setTimeout(handleInlineRotateNotice,100);
 // ----- SUBSECTION: INIT FLOW -----
 async function init() {
 
-    // 1. Load county and property data FIRST
-    await loadCSV();
+    const overlay = document.getElementById("loadingOverlay");
 
-    // 2. Load CSV fallback mortgage rates
-    await loadBaseRateAll();
+    try {
 
-    // 3. Attempt to replace with current FRED rates
-    await loadFredRates();
+        // 1. Load county and property data FIRST
+        await loadCSV();
+
+        // 2. Load CSV fallback mortgage rates
+        await loadBaseRateAll();
+
+        // 3. Attempt to replace with current FRED rates
+        try {
+            await loadFredRates();
+        } catch (err) {
+            console.warn("FRED rates unavailable; using CSV fallback rates:", err);
+        }
+
+        // >>> HIDE OVERLAY ONLY AFTER INITIALIZATION
+        if (overlay) overlay.style.display = "none";
+
+    } catch (err) {
+
+        // >>> KEEP OVERLAY VISIBLE IF REQUIRED DATA FAILS
+        console.error("Estimator initialization failed:", err);
+
+    }
 
 }
  
@@ -2955,10 +2976,6 @@ setTimeout(() => {
             "Still loading… just a moment longer.";
     }
 }, 5000);                                                                                                                     
-window.addEventListener("load", function () {
- const overlay = document.getElementById("loadingOverlay");
- if (overlay) overlay.style.display = "none";
-});
 
 /* ======================================
   PRINT / SAVE AS PDF
@@ -2986,7 +3003,7 @@ function printEstimator(){
     data-cf-beacon='{"token": "a39b81e5809742089b648d0980f82941"}'>
   </script>
   <!-- End Cloudflare Web Analytics -->
-	
+	a
 </body>
 </html>
 
