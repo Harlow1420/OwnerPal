@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V80.6 ©2026
+<title>Home Price Estimator V80.7 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -591,13 +591,10 @@ This calculator works in reverse by starting with affordability (your budget) in
  
     <div class="subgrid">
       <div>
-  <label>
-    Select: State
-    <span id="stateRequired" style="color:#c92c2c;">
-      (required)
-    </span>
-  </label>
-  <select id="state"></select>
+  <label>Select: State <span id="stateRequired">(required)</span></label>
+<select id="state">
+    <option value="" selected disabled>Loading data, please wait …</option>
+</select>
 </div>      
 <style>
 .label-with-tooltip {
@@ -2992,3 +2989,4 @@ function printEstimator(){
 	
 </body>
 </html>
+
