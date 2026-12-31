@@ -9,7 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="OwnerPal">
 
-<title>Home Price Estimator V79.2 ©2026
+<title>Home Price Estimator V81.1 ©2026
 </title>
 <!-- ====================================== -->
 <!-- SECTION: STYLES / UI DESIGN -->
@@ -591,13 +591,10 @@ This calculator works in reverse by starting with affordability (your budget) in
  
     <div class="subgrid">
       <div>
-  <label>
-    Select: State
-    <span id="stateRequired" style="color:#c92c2c;">
-      (required)
-    </span>
-  </label>
-  <select id="state"></select>
+  <label>Select: State <span id="stateRequired">(required)</span></label>
+<select id="state">
+    <option value="" selected disabled>Loading data, please wait …</option>
+</select>
 </div>      
 <style>
 .label-with-tooltip {
@@ -617,7 +614,7 @@ This calculator works in reverse by starting with affordability (your budget) in
   <input id="cityInput" placeholder="Enter city">
 </div>
       <div>
-        </label>
+        <label>
           Select: County
           <span id="countyRequired" style="color:#c92c2c;">
             (required)
@@ -663,8 +660,20 @@ let PMI15_HB = null;
  
 // Fallback BASE_RATE
 let BASE_RATE = 0.0609;
+
 let FR30_DEBUG = null;
 let FR15_DEBUG = null;
+
+// Final rates used by the Estimator
+let FinalRate30 = null;
+let FinalRate15 = null;
+let FinalRateUsed = BASE_RATE;
+
+// Track whether each final rate came from FRED
+let FRED30_USED = false;
+let FRED15_USED = false;
+
+// Rate slider range
 let RSL = 0;
  
 // ======================================
@@ -799,47 +808,223 @@ async function fetchTextWithRetry(url, retries = 2, delay = 500) {
 }
  
 async function loadBaseRateAll() {
-    const URL = "https://raw.githubusercontent.com/Harlow1420/MHP-Estimator/main/BaseRateAll.csv?v=" + Date.now();
- 
-    try {
-        const text = await fetchTextWithRetry(URL, 2);
- 
-        const lines = text.trim().split("\n");
-        if (lines.length >= 2) {
- 
-            const rateLine = lines[1].split(",").map(x => parseFloat(x));
- 
-            FR30_DEBUG = isNaN(rateLine[0]) ? null : rateLine[0];
-            FR15_DEBUG = isNaN(rateLine[1]) ? null : rateLine[1];
 
-            RSL = FR15_DEBUG !== null
-            ? Math.max(0, Math.trunc((FR15_DEBUG - 0.01) / 0.00125))
-           : 0;
- 
-            PMI30_LB = isNaN(rateLine[2]) ? null : rateLine[2];
-            PMI30_HB = isNaN(rateLine[3]) ? null : rateLine[3];
-            PMI15_LB = isNaN(rateLine[4]) ? null : rateLine[4];
-            PMI15_HB = isNaN(rateLine[5]) ? null : rateLine[5];
- 
-console.log("PMI Loaded:", {
-              PMI30_LB, PMI30_HB, PMI15_LB, PMI15_HB
-            });
- 
+    const URL =
+        "https://raw.githubusercontent.com/Harlow1420/OwnerPal/main/Factors.csv?v=" + Date.now();
+
+    try {
+
+        const text = await fetchTextWithRetry(URL, 2);
+
+        const lines = text.trim().split(/\r?\n/);
+
+        if (lines.length < 2) {
+            throw new Error("Factors.csv contains insufficient data.");
         }
- 
-    } catch (err) {        console.warn("BaseRateAll fetch failed:", err);
+
+        const rateLine = lines[1].split(",").map(x => parseFloat(x));
+
+        if (
+            rateLine.length < 6 ||
+            !Number.isFinite(rateLine[0]) ||
+            !Number.isFinite(rateLine[1])
+        ) {
+            throw new Error("Invalid Factors.csv data.");
+        }
+
+        FR30_DEBUG = rateLine[0];
+        FR15_DEBUG = rateLine[1];
+
+        RSL = FR15_DEBUG !== null
+            ? Math.max(0, Math.trunc((FR15_DEBUG - 0.01) / 0.00125))
+            : 0;
+
+        PMI30_LB = Number.isFinite(rateLine[2]) ? rateLine[2] : null;
+        PMI30_HB = Number.isFinite(rateLine[3]) ? rateLine[3] : null;
+        PMI15_LB = Number.isFinite(rateLine[4]) ? rateLine[4] : null;
+        PMI15_HB = Number.isFinite(rateLine[5]) ? rateLine[5] : null;
+
+        console.log("OwnerPal Factors.csv Loaded:", {
+            FR30_DEBUG,
+            FR15_DEBUG,
+            PMI30_LB,
+            PMI30_HB,
+            PMI15_LB,
+            PMI15_HB
+        });
+
+    } catch (err) {
+
+        console.warn("Factors.csv fetch failed:", err);
+
         FR30_DEBUG = null;
         FR15_DEBUG = null;
- 
-        // Fallback PMI values (safety net)
+
+        // Fallback PMI values
         PMI30_LB = 0.0034;
         PMI30_HB = 0.0115;
         PMI15_LB = 0.0025;
-        PMI15_HB = 0.0080;    }
+        PMI15_HB = 0.0080;
+
+    }
+
+    // Establish CSV rates as initial fallback rates
+    FinalRate30 = FR30_DEBUG ?? BASE_RATE;
+    FinalRate15 = FR15_DEBUG ?? BASE_RATE;
+
 }
- 
+
+// ======================================
+// SECTION: FRED MORTGAGE RATE FETCH
+// ======================================
+
+async function loadFredRates() {
+
+    const FRED_URL =
+        "https://fred-rate.harlowkurt.workers.dev";
+
+    const FOURTEEN_DAYS =
+        14 * 24 * 60 * 60 * 1000;
+
+    // Check individual FRED observation freshness
+    function getFreshRate(rateData, label) {
+
+        if (!rateData) return null;
+
+        const value = Number(rateData.value);
+        const observationDate = rateData.date;
+
+        if (
+            !Number.isFinite(value) ||
+            value <= 0 ||
+            !observationDate
+        ) {
+            return null;
+        }
+
+        const observationTime =
+            Date.parse(observationDate);
+
+        if (!Number.isFinite(observationTime)) {
+            return null;
+        }
+
+        const age =
+            Date.now() - observationTime;
+
+        // Must be less than 14 days old
+        if (age < 0 || age >= FOURTEEN_DAYS) {
+
+            console.warn(
+                label + " FRED observation is stale:",
+                observationDate
+            );
+
+            return null;
+        }
+
+        // Worker returns percentage.
+        // Convert percentage to decimal fraction.
+        const decimalRate = value / 100;
+
+        console.log(label + " FRED rate accepted:", {
+            percentage: value,
+            decimalRate: decimalRate,
+            observationDate: observationDate
+        });
+
+        return decimalRate;
+    }
+
+    try {
+
+        const responseText =
+            await fetchTextWithRetry(FRED_URL, 2);
+
+        const data =
+            JSON.parse(responseText);
+
+        if (
+            data.success !== true ||
+            !data.rates
+        ) {
+            throw new Error(
+                "Invalid FRED response."
+            );
+        }
+
+        // Check 30-Year observation
+        const fred30 =
+            getFreshRate(
+                data.rates.mortgage30,
+                "30-Year"
+            );
+
+        // Check 15-Year observation
+        const fred15 =
+            getFreshRate(
+                data.rates.mortgage15,
+                "15-Year"
+            );
+
+        // Replace CSV fallback only when FRED is fresh
+if (fred30 !== null) {
+
+    FinalRate30 = fred30;
+    FRED30_USED = true;
+
+}
+
+if (fred15 !== null) {
+
+    FinalRate15 = fred15;
+    FRED15_USED = true;
+
+}
+
+    } catch (err) {
+
+        console.warn(
+            "FRED rate fetch failed. Using CSV rates:",
+            err
+        );
+
+        // Existing CSV fallback rates remain unchanged.
+
+    }
+
+    // Recalculate slider range using final 15-Year rate
+    RSL = FinalRate15 !== null
+        ? Math.max(
+            0,
+            Math.trunc(
+                (FinalRate15 - 0.01) / 0.00125
+            )
+          )
+        : 0;
+
+    console.log("FINAL RATE SELECTION:", {
+
+        FinalRate30,
+        FinalRate15,
+
+        Rate30Source:
+    FRED30_USED
+        ? "FRED / Cloudflare"
+        : "OwnerPal Factors.csv",
+
+Rate15Source:
+    FRED15_USED
+        ? "FRED / Cloudflare"
+        : "OwnerPal Factors.csv"
+
+    });
+
+}
+
 // ----- SUBSECTION: LOAD CSV -----
-const CSV_URL = "https://raw.githubusercontent.com/Harlow1420/MHP-Estimator/main/EPTRBC.csv";
+const CSV_URL =
+    "https://raw.githubusercontent.com/Harlow1420/OwnerPal/main/Data.csv?v=" + Date.now();
  
 let COUNTY_DATA = {};
 let ACTIVE_FACTORS = null;
@@ -956,9 +1141,12 @@ async function loadCSV() {
                 </div>
             `;
         }
+
+        // >>> REPORT FAILURE TO INIT
+        throw err;
+
     }
 }
-
  
 function populateStates(){
     const stateEl = document.getElementById("state");
@@ -1202,30 +1390,44 @@ function updateCountyRequired(){
 }
 
 async function getCountyFromCity(city, state) {
-    const apiKey = "8adbac99bb8c428fbc8b2621fccf00f5";
- 
-    const url = `https://api.opencagedata.com/geocode/v1/json?q=${encodeURIComponent(city + ", " + state)}&key=${apiKey}&no_record=1`;
- 
+
+    const url = "https://estimator-geocode.harlowkurt.workers.dev";
+
     try {
-        const res = await fetch(url);
+        const res = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                city: city,
+                state: state
+            })
+        });
+
+        if (!res.ok) {
+            console.warn("Cloudflare geocoding request failed:", res.status);
+            return null;
+        }
+
         const data = await res.json();
- 
+
         if (!data.results || !data.results.length) return null;
- 
+
         let county = data.results[0].components.county || "";
- 
+
         if (county && !county.toLowerCase().includes("county")) {
             county += " County";
         }
- 
+
         return county;
- 
+
     } catch (err) {
         console.warn("City → County lookup failed:", err);
         return null;
     }
 }
- 
+
 updateCountyRequired();
 
 async function applyCityInput() {
@@ -1238,15 +1440,15 @@ async function applyCityInput() {
     if (!city || !state) return;
 
     const county = await getCountyFromCity(city, state);
- 
+
     if (!county) {
         console.warn("City lookup failed, leaving manual selection.");
         return;
     }
- 
+
     const countyEl = document.getElementById("county");
     let matched = false;
- 
+
     for (let opt of countyEl.options) {
         if (opt.value.toLowerCase() === county.toLowerCase()) {
             countyEl.value = opt.value;
@@ -1254,17 +1456,17 @@ async function applyCityInput() {
             break;
         }
     }
- 
+
     if (matched) {
         countyEl.dispatchEvent(new Event("change"));
         console.log(`Mapped: ${city} → ${county}`);
     } else {
- 
+
         console.warn("County not found:", county);
- 
+
         const countyEl = document.getElementById("county");
         countyEl.style.border = "1px solid #c92c2c";
- 
+
         setTimeout(() => {
             countyEl.style.border = "";
         }, 2000);
@@ -1514,12 +1716,22 @@ function runCalculator(){
         return;
     }
 
-    const term =parseInt(document.getElementById("term").value);
-const termLabel = `${term/12}-Year Fixed Rate`;
-let rateUsed = BASE_RATE;
-if(term===360 && FR30_DEBUG!==null) rateUsed = FR30_DEBUG;
-else if(term===180 && FR15_DEBUG!==null) rateUsed = FR15_DEBUG;
-console.log("Using rate:", rateUsed);
+    const term =
+        parseInt(document.getElementById("term").value);
+
+    const termLabel =
+        `${term/12}-Year Fixed Rate`;
+
+    // Select the final rate for the chosen loan term
+    FinalRateUsed = term === 360
+        ? (FinalRate30 ?? BASE_RATE)
+        : (FinalRate15 ?? BASE_RATE);
+
+    console.log("FINAL RATE USED:", {
+        term: termLabel,
+        FinalRateUsed: FinalRateUsed,
+        percentage: (FinalRateUsed * 100).toFixed(4)
+    });
 
 if(!newEstimation){
     readSimulatorValues();
@@ -1532,7 +1744,7 @@ const currentSimulation = {
 };
 
 const base = calc(
-    rateUsed,
+    FinalRateUsed,
     num("maxPayment"),
     num("maxCash"),
     term,
@@ -1546,7 +1758,7 @@ if(!base){
     console.log({
         ACTIVE_FACTORS,
         simulator,
-        rateUsed,
+        FinalRateUsed,
         term
     });
 
@@ -1626,10 +1838,10 @@ const miDrop =
         ? term -
           (
             Math.log(
-                1 - ((original.hp * 0.8) * ((rateUsed/12)/original.pi))
+                1 - ((original.hp * 0.8) * ((FinalRateUsed /12)/original.pi))
             ) * -1
           ) /
-          Math.log(1 + rateUsed/12)
+          Math.log(1 + FinalRateUsed /12)
         : 0;
 
 const note1 = original.pmi > 0
@@ -1666,11 +1878,11 @@ const note4 =
   : "";
 
 const truncatedRate =
-Math.trunc(rateUsed / 0.00125) * 0.00125;
+Math.trunc(FinalRateUsed / 0.00125) * 0.00125;
 
 const adjustedRate =
 (simulator.rate === 0)
-    ? rateUsed
+    ? FinalRateUsed
     : truncatedRate + (simulator.rate * 0.00125);
 
 const adjustedEstimate =
@@ -1718,7 +1930,7 @@ adjustedMiDrop === null
       ${note3 ? `<div class="neg">${note3}</div>` : ""}
   ` : `
       <div>
-Based on what you’ve shared, and using a few conservative assumptions along with an example interest rate of <b>${(rateUsed*100).toFixed(2)}%</b>* on a <b>${termLabel}</b> Mortgage, a reasonable estimate is:
+Based on what you’ve shared, and using a few conservative assumptions along with an example interest rate of <b>${( FinalRateUsed *100).toFixed(2)}%</b>* on a <b>${termLabel}</b> Mortgage, a reasonable estimate is:
 </div>
 
 <div class="result-banner">
@@ -1753,7 +1965,7 @@ with a Loan Amount of <b>$${original.la.toLocaleString('en-US', {
       Principal &amp; Interest (P&amp;I)
       <span class="tooltip-icon">ⓘ
         <span class="tooltip-text">
-          In this example, with the 1st payment, the loan balance would decrease by $${fmt(original.pi-( original.la*rateUsed/12))} from the principal portion of the payment which effectively increases the equity position in the home. And with every scheduled payment thereafter, the principal portion of the payment increases, building even more potential equity.
+          In this example, with the 1st payment, the loan balance would decrease by $${fmt(original.pi-( original.la* FinalRateUsed /12))} from the principal portion of the payment which effectively increases the equity position in the home. And with every scheduled payment thereafter, the principal portion of the payment increases, building even more potential equity.
         </span>
       </span>
     </span></td><td class="right">$${fmt(original.pi)}</td><td class="right">${ original.la > 0 ? `($${fmt(piFactor,3)} per $1,000<br>of loan amount)` : ""}
@@ -1817,7 +2029,7 @@ ${Number(propertyType) === 1
 ${(() => {
 
   const P =  original.la;
-  const r = rateUsed / 12;
+  const r = FinalRateUsed / 12;
 
   function bal(n){
     if(P <= 0) return 0;
@@ -1918,7 +2130,7 @@ ${note4?`<div class="neu" style="margin-top:12px;">${note4}</div>`:""}
 
 The estimate above is based on several assumptions, including the interest rate, property taxes, and homeowners’ insurance.
 
-Use the sliders below to see how changing one or more assumptions affects the estimated home price while keeping your monthly payment target the same.
+Use the sliders below to see how changing one or more assumptions affects the estimated home price while keeping the monthly payment target the same.
 
 </div>
 
@@ -1936,11 +2148,11 @@ Use the sliders below to see how changing one or more assumptions affects the es
 (() => {
 
     const truncatedRate =
-        Math.trunc(rateUsed / 0.00125) * 0.00125;
+        Math.trunc(FinalRateUsed / 0.00125) * 0.00125;
 
     return (
         simulator.rate === 0
-            ? rateUsed
+            ? FinalRateUsed
             : truncatedRate + (simulator.rate * 0.00125)
     );
 
@@ -2093,11 +2305,11 @@ ${
 (() => {
 
    const truncatedRate =
-       Math.trunc(rateUsed / 0.00125) * 0.00125;
+       Math.trunc(FinalRateUsed / 0.00125) * 0.00125;
 
    const displayRate =
        simulator.rate === 0
-           ? rateUsed
+           ? FinalRateUsed
            : truncatedRate + (simulator.rate * 0.00125);
 
    return (displayRate * 100).toFixed(3);
@@ -2421,9 +2633,32 @@ setTimeout(handleInlineRotateNotice,100);
 // ----- SUBSECTION: INIT FLOW -----
 async function init() {
 
-    await loadBaseRateAll();
+    const overlay = document.getElementById("loadingOverlay");
 
-    await loadCSV();
+    try {
+
+        // 1. Load county and property data FIRST
+        await loadCSV();
+
+        // 2. Load CSV fallback mortgage rates
+        await loadBaseRateAll();
+
+        // 3. Attempt to replace with current FRED rates
+        try {
+            await loadFredRates();
+        } catch (err) {
+            console.warn("FRED rates unavailable; using CSV fallback rates:", err);
+        }
+
+        // >>> HIDE OVERLAY ONLY AFTER INITIALIZATION
+        if (overlay) overlay.style.display = "none";
+
+    } catch (err) {
+
+        // >>> KEEP OVERLAY VISIBLE IF REQUIRED DATA FAILS
+        console.error("Estimator initialization failed:", err);
+
+    }
 
 }
  
@@ -2484,10 +2719,10 @@ if(name==="rate"){
             const term =
                 parseInt(document.getElementById("term").value);
 
-            const fetchedRate =
-                term===180
-                    ? (FR15_DEBUG ?? BASE_RATE)
-                    : (FR30_DEBUG ?? BASE_RATE);
+const fetchedRate =
+    term===180
+        ? (FinalRate15 ?? FR15_DEBUG ?? BASE_RATE)
+        : (FinalRate30 ?? FR30_DEBUG ?? BASE_RATE);
 
             const truncatedRate =
                 Math.trunc(fetchedRate / 0.00125) * 0.00125;
@@ -2741,10 +2976,6 @@ setTimeout(() => {
             "Still loading… just a moment longer.";
     }
 }, 5000);                                                                                                                     
-window.addEventListener("load", function () {
- const overlay = document.getElementById("loadingOverlay");
- if (overlay) overlay.style.display = "none";
-});
 
 /* ======================================
   PRINT / SAVE AS PDF
@@ -2772,6 +3003,5 @@ function printEstimator(){
     data-cf-beacon='{"token": "a39b81e5809742089b648d0980f82941"}'>
   </script>
   <!-- End Cloudflare Web Analytics -->
-	
 </body>
 </html>
